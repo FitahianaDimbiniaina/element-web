@@ -70,7 +70,7 @@ import { MatrixClientContextProvider } from "./MatrixClientContextProvider";
 import { Landmark, LandmarkNavigation } from "../../accessibility/LandmarkNavigation";
 import { ModuleApi } from "../../modules/Api.ts";
 import { SDKContext } from "../../contexts/SDKContext.ts";
-
+import ChatbotContainer from "./ChatBotContainer.tsx";
 // We need to fetch each pinned message individually (if we don't already have it)
 // so each pinned message may trigger a request. Limit the number per room for sanity.
 // NB. this is just for server notices rather than pinned messages in general.
@@ -111,7 +111,10 @@ interface IState {
     useCompactLayout: boolean;
     activeCalls: Array<MatrixCall>;
     backgroundImage?: string;
+    isChatOpen: boolean;             
+    selectedModel: "elektra" | "aurelia";
 }
+
 
 const NEW_ROOM_LIST_MIN_WIDTH = 224;
 /**
@@ -144,11 +147,13 @@ class LoggedInView extends React.Component<IProps, IState> {
 
         this.state = {
             syncErrorData: undefined,
-            // use compact timeline view
             useCompactLayout: SettingsStore.getValue("useCompactLayout"),
             usageLimitDismissed: false,
             activeCalls: LegacyCallHandler.instance.getAllActiveCalls(),
+            isChatOpen: false,
+            selectedModel: "elektra",
         };
+
 
         // stash the MatrixClient in case we log out before we are unmounted
         this._matrixClient = this.props.matrixClient;
@@ -792,6 +797,13 @@ class LoggedInView extends React.Component<IProps, IState> {
                         {!moduleRenderer && <ResizeHandle passRef={this.resizeHandler} id="lp-resizer" />}
                         <div className="mx_RoomView_wrapper">{pageElement}</div>
                     </div>
+                    <ChatbotContainer
+                            isOpen={this.state.isChatOpen}
+                            selectedModel={this.state.selectedModel}
+                            onClose={() => this.setState({ isChatOpen: false })}
+                            onToggle={() => this.setState({ isChatOpen: !this.state.isChatOpen })}
+                            onModelChange={(model) => this.setState({ selectedModel: model })}
+                        />
                 </div>
                 <PipContainer />
                 <NonUrgentToastContainer />

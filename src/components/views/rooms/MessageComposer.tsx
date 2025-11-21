@@ -7,6 +7,7 @@ Please see LICENSE files in the repository root for full details.
 */
 
 import React, { type JSX, createRef, type ReactNode } from "react";
+
 import classNames from "classnames";
 import {
     type IEventRelation,
@@ -100,6 +101,7 @@ interface IState {
     isWysiwygLabEnabled: boolean;
     isRichTextEnabled: boolean;
     initialComposerContent: string;
+    isListening: boolean;
 }
 
 type WysiwygComposerState = {
@@ -151,6 +153,7 @@ export class MessageComposer extends React.Component<IProps, IState> {
             isWysiwygLabEnabled: isWysiwygLabEnabled,
             isRichTextEnabled: isRichTextEnabled,
             initialComposerContent: initialComposerContent,
+             isListening: false, 
         };
 
         this.instanceId = instanceCount++;
@@ -360,30 +363,42 @@ export class MessageComposer extends React.Component<IProps, IState> {
     };
 
     private renderPlaceholderText = (): string => {
-        if (this.props.replyToEvent) {
-            const replyingToThread = this.props.relation?.rel_type === THREAD_RELATION_TYPE.name;
-            if (replyingToThread && this.props.e2eStatus) {
-                return _t("composer|placeholder_thread_encrypted");
-            } else if (replyingToThread) {
-                return _t("composer|placeholder_thread");
-            } else if (this.props.e2eStatus) {
-                return _t("composer|placeholder_reply_encrypted");
-            } else {
-                return _t("composer|placeholder_reply");
-            }
+    if (this.state.isListening) return "Listening...";
+    
+    if (this.props.replyToEvent) {
+        const replyingToThread = this.props.relation?.rel_type === THREAD_RELATION_TYPE.name;
+        if (replyingToThread && this.props.e2eStatus) {
+            return _t("composer|placeholder_thread_encrypted");
+        } else if (replyingToThread) {
+            return _t("composer|placeholder_thread");
+        } else if (this.props.e2eStatus) {
+            return _t("composer|placeholder_reply_encrypted");
         } else {
-            if (this.props.e2eStatus) {
-                return _t("composer|placeholder_encrypted");
-            } else {
-                return _t("composer|placeholder");
-            }
+            return _t("composer|placeholder_reply");
         }
-    };
+    } else {
+        if (this.props.e2eStatus) {
+            return _t("composer|placeholder_encrypted");
+        } else {
+            return _t("composer|placeholder");
+        }
+    }
+};
+
 
     private addEmoji = (emoji: string): boolean => {
         dis.dispatch<ComposerInsertPayload>({
             action: Action.ComposerInsert,
             text: emoji,
+            timelineRenderingType: this.context.timelineRenderingType,
+        });
+        return true;
+    };
+
+        private insertPredefinedText = (text: string): boolean => {
+        dis.dispatch<ComposerInsertPayload>({
+            action: Action.ComposerInsert,
+            text,
             timelineRenderingType: this.context.timelineRenderingType,
         });
         return true;
@@ -687,15 +702,16 @@ export class MessageComposer extends React.Component<IProps, IState> {
                                         relation={this.props.relation}
                                         onRecordStartEndClick={this.onRecordStartEndClick}
                                         setStickerPickerOpen={this.setStickerPickerOpen}
-                                        showLocationButton={
-                                            !window.electron && SettingsStore.getValue(UIFeature.LocationSharing)
-                                        }
+                                        showLocationButton={!window.electron && SettingsStore.getValue(UIFeature.LocationSharing)}
                                         showPollsButton={this.state.showPollsButton}
                                         showStickersButton={this.showStickersButton}
                                         isRichTextEnabled={this.state.isRichTextEnabled}
                                         onComposerModeClick={this.onRichTextToggle}
                                         toggleButtonMenu={this.toggleButtonMenu}
+                                        // <-- this line is required:
+                                        setListening={(listening: boolean) => this.setState({ isListening: listening })}
                                     />
+
                                 )}
                                 {showSendButton && (
                                     <SendButton

@@ -1,5 +1,4 @@
-/*
-Copyright 2024 New Vector Ltd.
+/* Copyright 2024 New Vector Ltd.
 Copyright 2022 The Matrix.org Foundation C.I.C.
 
 SPDX-License-Identifier: AGPL-3.0-only OR GPL-3.0-only OR LicenseRef-Element-Commercial
@@ -14,7 +13,7 @@ import {
     THREAD_RELATION_TYPE,
     M_POLL_START,
 } from "matrix-js-sdk/src/matrix";
-import React, { type JSX, createContext, type ReactElement, type ReactNode, useContext, useRef } from "react";
+import React, { type JSX, createContext, type ReactElement, type ReactNode, useContext, useRef, useState, useEffect } from "react";
 
 import { _t } from "../../../languageHandler";
 import { CollapsibleButton } from "./CollapsibleButton";
@@ -35,7 +34,10 @@ import { filterBoolean } from "../../../utils/arrays";
 import { useSettingValue } from "../../../hooks/useSettings";
 import AccessibleButton, { type ButtonEvent } from "../elements/AccessibleButton";
 import { useScopedRoomContext } from "../../../contexts/ScopedRoomContext.tsx";
+import { Action } from "../../../dispatcher/actions";
+import { type ComposerInsertPayload } from "../../../dispatcher/payloads/ComposerInsertPayload";
 
+const MIC_SVG = "https://www.svgrepo.com/show/495828/voice-cricle.svg";
 interface IProps {
     addEmoji: (emoji: string) => boolean;
     haveRecording: boolean;
@@ -51,6 +53,9 @@ interface IProps {
     toggleButtonMenu: () => void;
     isRichTextEnabled: boolean;
     onComposerModeClick: () => void;
+    setListening?: (listening: boolean) => void;
+    addPredefinedText?: (text: string) => boolean;
+    timelineRenderingType?: string;
 }
 
 type OverflowMenuCloser = () => void;
@@ -58,7 +63,11 @@ export const OverflowMenuContext = createContext<OverflowMenuCloser | null>(null
 
 const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
     const matrixClient = useContext(MatrixClientContext);
-    const { room, narrow } = useScopedRoomContext("room", "narrow");
+    const { room, narrow, timelineRenderingType } = useScopedRoomContext(
+        "room",
+        "narrow",
+        "timelineRenderingType",
+    );
 
     const isWysiwygLabEnabled = useSettingValue("feature_wysiwyg_composer");
 
@@ -80,13 +89,16 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
                 emojiButton(props)
             ),
         ];
-        moreButtons = [
-            uploadButton(), // props passed via UploadButtonContext
+       moreButtons = [
             showStickersButton(props),
             voiceRecordingButton(props, narrow),
+             <DynamicSTTButton {...props} key="dynamic_stt" timelineRenderingType={timelineRenderingType} />,
             props.showPollsButton ? pollButton(room, props.relation) : null,
             showLocationButton(props, room, matrixClient),
         ];
+
+
+
     } else {
         mainButtons = [
             isWysiwygLabEnabled ? (
@@ -98,14 +110,16 @@ const MessageComposerButtons: React.FC<IProps> = (props: IProps) => {
             ) : (
                 emojiButton(props)
             ),
-            uploadButton(), // props passed via UploadButtonContext
+            uploadButton(),
         ];
         moreButtons = [
             showStickersButton(props),
             voiceRecordingButton(props, narrow),
+             <DynamicSTTButton {...props} key="dynamic_stt" timelineRenderingType={timelineRenderingType} />,
             props.showPollsButton ? pollButton(room, props.relation) : null,
             showLocationButton(props, room, matrixClient),
         ];
+
     }
 
     mainButtons = filterBoolean(mainButtons);
@@ -154,6 +168,128 @@ function emojiButton(props: IProps): ReactElement {
     );
 }
 
+
+function DynamicSTTButton(props: IProps): React.ReactElement {
+    const overflowMenuCloser = useContext(OverflowMenuContext);
+    const [listening, setListening] = useState(false);
+    const recognitionRef = useRef<any | null>(null);
+    const mediaStreamRef = useRef<MediaStream | null>(null);
+
+    // cleanup on unmount
+    useEffect(() => {
+        return () => {
+            try { recognitionRef.current?.stop?.(); } catch {}
+            if (mediaStreamRef.current) {
+                mediaStreamRef.current.getTracks().forEach(t => t.stop());
+                mediaStreamRef.current = null;
+            }
+            recognitionRef.current = null;
+            setListening(false);
+            props.setListening?.(false);
+        };
+    }, []);
+
+    const updateComposerDom = (text: string) => {
+        try {
+           dis.dispatch<ComposerInsertPayload>({
+                action: Action.ComposerInsert,
+                text,
+                timelineRenderingType: props.timelineRenderingType,
+            } as ComposerInsertPayload);
+        } catch (e) {
+            console.warn("[DynamicSTT] dispatch ComposerInsert failed:", e);
+        }
+    };
+
+    const startRecognition = async (): Promise<void> => {
+        const SpeechRecognitionConstructor =
+            (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (!SpeechRecognitionConstructor) {
+            alert("Speech recognition not supported in this browser.");
+            return;
+        }
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            mediaStreamRef.current = stream;
+        } catch (err) {
+            alert("Microphone access denied or unavailable.");
+            return;
+        }
+
+        try {
+            const recognition = new SpeechRecognitionConstructor();
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.lang = navigator.language || "en-US";
+
+            recognition.onstart = () => {
+                recognitionRef.current = recognition;
+                setListening(true);
+                props.setListening?.(true);
+            };
+
+            recognition.onresult = (event: any) => {
+                const lastResultIndex = event.results.length - 1;
+                const result = event.results[lastResultIndex];
+                if (result.isFinal) { 
+                    updateComposerDom(result[0].transcript.trim());
+                }
+            };
+
+
+            recognition.onerror = (e: any) => {
+                console.error("[DynamicSTT] recognition error:", e);
+            };
+
+            recognition.onend = () => {
+                recognitionRef.current = null;
+                if (mediaStreamRef.current) {
+                    mediaStreamRef.current.getTracks().forEach(t => t.stop());
+                    mediaStreamRef.current = null;
+                }
+                setListening(false);
+                props.setListening?.(false);
+            };
+
+            recognitionRef.current = recognition;
+            recognition.start();
+        } catch (e) {
+            console.error("[DynamicSTT] failed to start recognition:", e);
+            alert("Failed to start speech recognition.");
+        }
+    };
+
+    const stopRecognition = (): void => {
+        try { recognitionRef.current?.stop?.(); } catch {}
+        if (mediaStreamRef.current) {
+            mediaStreamRef.current.getTracks().forEach(t => t.stop());
+            mediaStreamRef.current = null;
+        }
+        recognitionRef.current = null;
+        setListening(false);
+        props.setListening?.(false);
+    };
+
+    const onClick = (): void => {
+        overflowMenuCloser?.();
+        if (listening) stopRecognition();
+        else void startRecognition();
+    };
+
+    return (
+        <AccessibleButton
+            className="mx_MessageComposer_MenuItem"
+            onClick={onClick}
+            title={listening ? "Stop STT" : "Start STT"}
+            style={{ display: "flex", alignItems: "center", gap: 8 }}
+        >
+            <img src={MIC_SVG} alt="STT" style={{ width: 20, height: 20 }} />
+            {listening ? "Stop STT" : "Start STT"}
+        </AccessibleButton>
+    );
+}
+
 function uploadButton(): ReactElement {
     return <UploadButton key="controls_upload" />;
 }
@@ -167,7 +303,6 @@ interface IUploadButtonProps {
     children: ReactNode;
 }
 
-// We put the file input outside the UploadButton component so that it doesn't get killed when the context menu closes.
 const UploadButtonContextProvider: React.FC<IUploadButtonProps> = ({ roomId, relation, children }) => {
     const cli = useContext(MatrixClientContext);
     const roomContext = useScopedRoomContext("timelineRenderingType", "replyToEvent");
@@ -190,7 +325,6 @@ const UploadButtonContextProvider: React.FC<IUploadButtonProps> = ({ roomId, rel
     const onUploadFileInputChange = (ev: React.ChangeEvent<HTMLInputElement>): void => {
         if (ev.target.files?.length === 0) return;
 
-        // Take a copy, so we can safely reset the value of the form control
         ContentMessages.sharedInstance().sendContentListToRoom(
             Array.from(ev.target.files!),
             roomId,
@@ -200,10 +334,6 @@ const UploadButtonContextProvider: React.FC<IUploadButtonProps> = ({ roomId, rel
             roomContext.timelineRenderingType,
         );
 
-        // This is the onChange handler for a file form control, but we're
-        // not keeping any state, so reset the value of the form control
-        // to empty.
-        // NB. we need to set 'value': the 'files' property is immutable.
         ev.target.value = "";
     };
 
@@ -224,14 +354,13 @@ const UploadButtonContextProvider: React.FC<IUploadButtonProps> = ({ roomId, rel
     );
 };
 
-// Must be rendered within an UploadButtonContextProvider
 const UploadButton: React.FC = () => {
     const overflowMenuCloser = useContext(OverflowMenuContext);
     const uploadButtonFn = useContext(UploadButtonContext);
 
     const onClick = (): void => {
         uploadButtonFn?.();
-        overflowMenuCloser?.(); // close overflow menu
+        overflowMenuCloser?.();
     };
 
     return (
@@ -258,7 +387,6 @@ function showStickersButton(props: IProps): ReactElement | null {
 }
 
 function voiceRecordingButton(props: IProps, narrow: boolean): ReactElement | null {
-    // XXX: recording UI does not work well in narrow mode, so hide for now
     return narrow ? null : (
         <CollapsibleButton
             key="voice_message_send"
@@ -284,7 +412,7 @@ class PollButton extends React.PureComponent<IPollButtonProps> {
     declare public context: React.ContextType<typeof OverflowMenuContext>;
 
     private onCreateClick = (): void => {
-        this.context?.(); // close overflow menu
+        this.context?.();
         const canSend = this.props.room.currentState.maySendEvent(
             M_POLL_START.name,
             MatrixClientPeg.safeGet().getSafeUserId(),
@@ -305,14 +433,13 @@ class PollButton extends React.PureComponent<IPollButtonProps> {
                     threadId,
                 },
                 "mx_CompoundDialog",
-                false, // isPriorityModal
-                true, // isStaticModal
+                false,
+                true,
             );
         }
     };
 
     public render(): React.ReactNode {
-        // do not allow sending polls within threads at this time
         if (this.props.relation?.rel_type === THREAD_RELATION_TYPE.name) return null;
 
         return (

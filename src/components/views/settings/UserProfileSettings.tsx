@@ -27,6 +27,7 @@ import AccessibleButton from "../elements/AccessibleButton";
 import LogoutDialog, { shouldShowLogoutDialog } from "../dialogs/LogoutDialog";
 import Modal from "../../../Modal";
 import defaultDispatcher from "../../../dispatcher/dispatcher";
+import AgentSettings from "./AgentSettings";
 
 const SpinnerToast: React.FC<{ children?: ReactNode }> = ({ children }) => (
     <>
@@ -240,6 +241,7 @@ const UserProfileSettings: React.FC<UserProfileSettingsProps> = ({
                 )}
                 <SignOutButton />
             </Flex>
+         <AgentSettings placeholder="Paste your API key here" />
         </div>
     );
 };
